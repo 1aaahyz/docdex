@@ -174,7 +174,7 @@ JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `comman
 - [x] T5 MCP 服务：src/mcp.js（stdio + HTTP POST /mcp，6 个工具与协议全部实现）（tests/mcp.test.js 子进程 stdio + HTTP 端到端）
 - [x] T6 多客户端接入：src/install.js + cli install 命令（tests/install.test.js 临时 HOME 覆盖 6 目标、幂等、备份、卸载、非法 JSON、codex 托管块）
 - [x] T7（P1）本地检索面板：src/serve.js + cli serve 命令（tests/serve.test.js 覆盖 /、/api/search、/api/read、400/404/405）
-- [ ] T8 文档与收尾：README.md、docs/mcp-tools.md、CHANGELOG.md、冒烟测试
+- [x] T8 文档与收尾：README.md、docs/mcp-tools.md、CHANGELOG.md（v0.1.0）、--help/--version 冒烟（tests/cli.test.js）、最终自检（63 测试全绿 + D:\docdex-data\smoke 真实冒烟通过并清理）
 
 ## 11. 决策记录
 
