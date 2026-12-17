@@ -6,6 +6,7 @@ import { docdexHome } from "./paths.js";
 import { addLibrary, removeLibrary, listLibraries, resolveLibrary, LibraryError } from "./libraries.js";
 import { buildIndex, readIndexWithSize } from "./indexer.js";
 import { searchDocs } from "./search.js";
+import { startStdioServer, startHttpServer } from "./mcp.js";
 
 const PKG_PATH = fileURLToPath(new URL("../package.json", import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(PKG_PATH, "utf8"));
@@ -199,7 +200,17 @@ function cmdServe(positional, flags) {
 }
 
 function cmdMcp(positional, flags) {
-  process.stdout.write("mcp 命令将在 T5 接入（MCP stdio / HTTP 服务）。\n");
+  if (flags.http) {
+    const port = flags.port ? Number(flags.port) : 4318;
+    const host = typeof flags.host === "string" ? flags.host : "127.0.0.1";
+    startHttpServer({ port, host }).then((server) => {
+      const addr = server.address();
+      process.stdout.write(`docdex MCP HTTP 服务已启动：http://${host}:${addr.port}/mcp（健康检查 /health）\n`);
+      process.stdout.write("按 Ctrl+C 退出。\n");
+    });
+    return;
+  }
+  startStdioServer();
 }
 
 export function run(argv = process.argv.slice(2)) {
