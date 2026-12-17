@@ -9,6 +9,7 @@ import { buildIndex, readIndexWithSize } from "./indexer.js";
 import { searchDocs } from "./search.js";
 import { startStdioServer, startHttpServer } from "./mcp.js";
 import { applyTargets, resolveTargets, TARGETS } from "./install.js";
+import { startServeServer } from "./serve.js";
 
 const PKG_PATH = fileURLToPath(new URL("../package.json", import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(PKG_PATH, "utf8"));
@@ -219,7 +220,11 @@ function cmdInstall(positional, flags) {
 }
 
 function cmdServe(positional, flags) {
-  process.stdout.write("serve 命令将在 T7 接入（本地检索面板）。\n");
+  const port = flags.port ? Number(flags.port) : 4319;
+  startServeServer({ port }).then((server) => {
+    const addr = server.address();
+    process.stdout.write(`docdex 本地检索面板已启动：http://127.0.0.1:${addr.port}/ （按 Ctrl+C 退出）\n`);
+  });
 }
 
 function cmdMcp(positional, flags) {

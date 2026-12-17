@@ -145,7 +145,7 @@ export function searchDocs(libraries, options = {}) {
   for (const lib of libraries) {
     if (!wanted.includes(lib.name)) continue;
     const indexObj = lib.index;
-    if (!indexObj || !indexObj.files) continue;
+    if (!indexObj || !indexObj.files) continue; // 未建索引的库跳过
     const entry = buildIndex(indexObj);
     const { docs, postings, titleTokenSets, headingTokenSets, avgLen, n } = entry;
     const prefix = pathPrefix ? String(pathPrefix) : null;

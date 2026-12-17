@@ -173,7 +173,7 @@ JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `comman
 - [x] T4 库管理 + CLI：src/libraries.js + 完整 src/cli.js（add/remove/list/index/search/stats、--json、中文报错；mcp/install/serve 占位）（tests/cli.test.js 子进程全流程）
 - [x] T5 MCP 服务：src/mcp.js（stdio + HTTP POST /mcp，6 个工具与协议全部实现）（tests/mcp.test.js 子进程 stdio + HTTP 端到端）
 - [x] T6 多客户端接入：src/install.js + cli install 命令（tests/install.test.js 临时 HOME 覆盖 6 目标、幂等、备份、卸载、非法 JSON、codex 托管块）
-- [ ] T7（P1）本地检索面板：src/serve.js
+- [x] T7（P1）本地检索面板：src/serve.js + cli serve 命令（tests/serve.test.js 覆盖 /、/api/search、/api/read、400/404/405）
 - [ ] T8 文档与收尾：README.md、docs/mcp-tools.md、CHANGELOG.md、冒烟测试
 
 ## 11. 决策记录
@@ -194,4 +194,6 @@ JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `comman
 - 2026-12-17 —— 决策：CLI 输出表格用制表符分隔而非复杂对齐（理由：Windows 控制台 CJK 对齐不可靠）。
 - 2026-12-17 —— 决策：安装目标写在用户 HOME（os.homedir()，Windows 读 USERPROFILE），与 DOCDEX_HOME 无关（理由：契约规定 ~/.qoder-cn 等客户端级配置；测试通过 HOME+USERPROFILE 覆盖）。
 - 2026-12-17 —— 决策：目标文件不存在时直接创建；文件存在但 JSON 非法则跳过不修改（理由：全新安装需要建文件；损坏文件不应被破坏）。
+- 2026-12-17 —— 决策：面板页面 HTML 内嵌 JS 全部通过 createElement/textContent 写入（不做 innerHTML），防 XSS（理由：契约要求）。
+- 2026-12-17 —— 决策：serve.js 的 404/405 分支统一走 sendJson（避免双重 writeHead 崩溃）（理由：实测崩溃修复）。
 - （后续决策追加在此）
