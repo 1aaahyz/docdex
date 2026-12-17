@@ -104,6 +104,18 @@ test("stdio：initialize / notifications / ping / tools/list / tools/call 全流
   assert.ok(text.includes("> "));
   assert.ok(text.includes("read_doc"));
 
+  // search_docs 返回相对路径 → read_doc 用该路径能读到原文
+  const searchJson = await request(client, {
+    jsonrpc: "2.0", id: 4.5, method: "tools/call",
+    params: { name: "search_docs", arguments: { query: "安装" } },
+  });
+  assert.ok(!/^[A-Za-z]:/i.test(searchJson.result.content[0].text), "search_docs 输出应为相对路径");
+  const readByRel = await request(client, {
+    jsonrpc: "2.0", id: 4.6, method: "tools/call",
+    params: { name: "read_doc", arguments: { path: "指南.md" } },
+  });
+  assert.ok(readByRel.result.content[0].text.includes("1| # 使用指南"), "用相对路径 read_doc 应成功");
+
   const cnSearch = await request(client, { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "search_docs", arguments: { query: "倒排" } } });
   assert.ok(cnSearch.result.content[0].text.includes("笔记.txt"));
 

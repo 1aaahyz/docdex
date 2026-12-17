@@ -123,6 +123,25 @@ test("分块：Markdown 按标题与空行切段（标题自成一块）、行�
   assert.equal(chunks[3].text, "安装说明内容");
 });
 
+test("分块：丢弃纯符号 chunk（---、***、___、=== 等分隔线），其余内容与行号不变", () => {
+  const text = "# 标题\n\n正文内容\n\n---\n\n***\n\n___\n\n====\n\n真实段落内容\n";
+  const { title, chunks } = chunkFile("noise.md", text);
+  assert.equal(title, "标题");
+  // 纯符号块被丢弃；标题块、正文块、真实段落保留
+  assert.ok(chunks.length >= 3);
+  for (const c of chunks) {
+    assert.ok(/[\p{L}\p{N}]/u.test(c.text), `chunk 不应为纯符号：${JSON.stringify(c.text)}`);
+  }
+  const texts = chunks.map((c) => c.text);
+  assert.ok(texts.some((t) => t.includes("正文内容")));
+  assert.ok(texts.some((t) => t.includes("真实段落内容")));
+  assert.ok(!texts.some((t) => /^[*=\-_#\s]+$/.test(t)), "不应有纯符号 chunk");
+  // 保留 chunk 的行号不受丢弃影响（真实段落行号正确）
+  const last = chunks[chunks.length - 1];
+  assert.ok(last.text.includes("真实段落内容"));
+  assert.ok(last.lineStart > 1 && last.lineEnd >= last.lineStart);
+});
+
 test("分块：无 H1 时标题取文件名；长段落硬切且行号连续", () => {
   const long = "x".repeat(800);
   const text = `${long}\n${long}\n${long}\n`;

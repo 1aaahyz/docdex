@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { searchDocs, tokenize, parseQuery, makeSnippet } from "../src/search.js";
+import { chunkFile } from "../src/indexer.js";
 
 function makeLib(name, files) {
   return { name, index: { version: 1, library: name, root: `D:/fake/${name}`, builtAt: "2026-01-01T00:00:00.000Z", files } };
@@ -144,6 +145,40 @@ test("limit 上限 20、默认 8", () => {
   assert.equal(searchDocs(libs, { query: "苹果", limit: 5 }).length, 5);
   assert.equal(searchDocs(libs, { query: "苹果", limit: 100 }).length, 20); // 上限
   assert.equal(searchDocs(libs, { query: "苹果", limit: 0 }).length, 8);
+});
+
+test("噪声过滤：含 --- 的文档检索「MCP 工具」不返回纯分隔线 chunk，正文命中进入前列", () => {
+  // 经索引器分块（chunkFile）构造索引数据，模拟真实索引流程
+  const md = "# docdex MCP 工具参考\n\ndocdex 通过 MCP 暴露 6 个工具。\n\n---\n\n全文检索，返回带出处的片段。\n";
+  const { title, chunks } = chunkFile("docs/mcp-tools.md", md);
+  assert.ok(!chunks.some((c) => c.text.trim() === "---"), "分块阶段应丢弃纯 --- chunk");
+  const files = {
+    "docs/mcp-tools.md": {
+      mtimeMs: 1, size: 1, sha256: "x", title, chars: 100, chunks,
+    },
+  };
+  const libs = [makeLib("docs", files)];
+  const r = searchDocs(libs, { query: "MCP 工具" });
+  assert.ok(r.length >= 2);
+  for (const item of r) {
+    assert.ok(item.snippet.trim() !== "---", `结果不应是纯分隔线：${JSON.stringify(item.snippet)}`);
+  }
+  // 正文命中进入前列（第 2 条应为正文 chunk，而非分隔线）
+  assert.ok(r[1].lineStart === 3 || r[1].lineStart === 7, `前列应为正文命中：${r[1].lineStart}`);
+});
+
+test("search 结果 path 为相对路径（统一 / 分隔）", () => {
+  const files = {
+    "docs/mcp-tools.md": {
+      mtimeMs: 1, size: 1, sha256: "x", title: "t", chars: 10,
+      chunks: [{ id: 0, heading: "", lineStart: 1, lineEnd: 1, text: "MCP 工具说明" }],
+    },
+  };
+  const libs = [makeLib("docs", files)];
+  const r = searchDocs(libs, { query: "MCP" });
+  assert.equal(r.length, 1);
+  assert.equal(r[0].path, "docs/mcp-tools.md");
+  assert.ok(!r[0].path.includes("\\") && !/^[A-Za-z]:/.test(r[0].path));
 });
 
 test("path_prefix 过滤", () => {

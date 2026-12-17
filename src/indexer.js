@@ -146,10 +146,10 @@ export function chunkFile(filename, text) {
   flush();
 
   // 2) 聚合 block 为 chunk（单个 chunk 约 ≤1200 字符；超长块按行硬切）
-  const chunks = [];
+  const chunksRaw = [];
   let curChunk = null;
   const pushChunk = (heading, lineStart, lineEnd, text) => {
-    chunks.push({ id: chunks.length, heading, lineStart, lineEnd, text });
+    chunksRaw.push({ id: chunksRaw.length, heading, lineStart, lineEnd, text });
   };
   for (const block of blocks) {
     const blockLines = block.lines;
@@ -178,6 +178,14 @@ export function chunkFile(filename, text) {
     }
   }
   if (curChunk) pushChunk(curChunk.heading, curChunk.lineStart, curChunk.lineEnd, curChunk.text);
+
+  // 丢弃「没有任何可检索内容」的 chunk：trim 后为空，或去掉空白与纯符号后
+  // 不含任何字母/数字/中日韩字符（如 ---、***、___、=== 这类分隔线/纯标点块）。
+  // 其余 chunk 的内容与行号保持不变。
+  const hasContent = (text) => /[\p{L}\p{N}]/u.test(String(text || ""));
+  const chunks = chunksRaw
+    .filter((c) => hasContent(c.text))
+    .map((c, i) => ({ ...c, id: i }));
 
   // 3) 标题：首个 H1，没有则文件名去扩展名
   let title = null;

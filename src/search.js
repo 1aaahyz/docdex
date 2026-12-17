@@ -104,7 +104,7 @@ function buildIndex(indexObj) {
       }
       docs.push({
         library: indexObj.library,
-        path: indexObj.root ? indexObj.root + "/" + rel : rel,
+        path: rel, // 相对路径（统一 / 分隔），read_doc / outline_doc 同时接受相对与绝对路径
         rel,
         title: file.title || "",
         heading: chunk.heading || "",

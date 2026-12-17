@@ -196,4 +196,6 @@ JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `comman
 - 2026-12-17 —— 决策：目标文件不存在时直接创建；文件存在但 JSON 非法则跳过不修改（理由：全新安装需要建文件；损坏文件不应被破坏）。
 - 2026-12-17 —— 决策：面板页面 HTML 内嵌 JS 全部通过 createElement/textContent 写入（不做 innerHTML），防 XSS（理由：契约要求）。
 - 2026-12-17 —— 决策：serve.js 的 404/405 分支统一走 sendJson（避免双重 writeHead 崩溃）（理由：实测崩溃修复）。
+- 2026-12-17 —— 决策：分块阶段丢弃「没有任何可检索内容」的 chunk（trim 后为空，或去掉空白与纯符号后不含任何字母/数字/中日韩字符，如 `---`/`***`/`___`/`===` 分隔线）；其余 chunk 内容与行号不变（理由：分隔线 chunk 仅靠标题加权混入检索结果，snippet 无信息量）。
+- 2026-12-17 —— 决策：search 结果 path 统一为相对路径（统一 `/` 分隔，如 `docs/mcp-tools.md`）；path_prefix 基于相对路径；read_doc / outline_doc 同时接受相对与绝对路径（locatePath 双匹配）（理由：结果跨库可移植、避免盘符混用斜杠）。
 - （后续决策追加在此）
