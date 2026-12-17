@@ -167,7 +167,7 @@ JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `comman
 ## 10. 任务清单（严格按顺序执行；每项完成：更新本文件勾选 → 跑全量测试 → 本地 git commit）
 
 - [x] T0 脚手架：package.json（name: docdex、type: module、bin、scripts.test）、LICENSE(MIT)、.gitignore、README 占位、本文件、.github/workflows/tests.yml（Node 20/22/24 矩阵）、bin/docdex.js + src/cli.js 最小入口（--help / --version）
-- [ ] T1 文本抽取层：src/extract.js + src/zip.js
+- [x] T1 文本抽取层：src/extract.js + src/zip.js（tests/extract.test.js 覆盖 md/txt/html/docx、BOM/CRLF、zip 安全防护）
 - [ ] T2 扫描与增量索引：src/paths.js + src/indexer.js
 - [ ] T3 检索引擎：src/search.js
 - [ ] T4 库管理 + CLI：src/libraries.js + 完整 src/cli.js
@@ -186,4 +186,6 @@ JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `comman
 - 2026-12-17 —— 决策：测试命令用 `node --test tests/`（目录参数）在本机 Windows 验证，
   package.json 脚本保持契约要求的 `node --test tests/*.test.js`（理由：cmd 不做 glob 展开，
   目录参数兼容 Node 18/20/22/24）。
+- 2026-12-17 —— 决策：HTML 块级闭合标签转换为空行（\n\n）而非单换行（理由：空行分段与分块器一致，段落边界更干净）。
+- 2026-12-17 —— 决策：docx 的 w:tab 按契约转空格而非 \t（理由：契约明确"w:tab 转空格"）。
 - （后续决策追加在此）
