@@ -169,8 +169,8 @@ JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `comman
 - [x] T0 脚手架：package.json（name: docdex、type: module、bin、scripts.test）、LICENSE(MIT)、.gitignore、README 占位、本文件、.github/workflows/tests.yml（Node 20/22/24 矩阵）、bin/docdex.js + src/cli.js 最小入口（--help / --version）
 - [x] T1 文本抽取层：src/extract.js + src/zip.js（tests/extract.test.js 覆盖 md/txt/html/docx、BOM/CRLF、zip 安全防护）
 - [x] T2 扫描与增量索引：src/paths.js + src/indexer.js（tests/indexer.test.js 覆盖增/改/删增量、行号、隐私跳过、隐藏目录/二进制/超限/损坏 docx、原子写）
-- [ ] T3 检索引擎：src/search.js
-- [ ] T4 库管理 + CLI：src/libraries.js + 完整 src/cli.js
+- [x] T3 检索引擎：src/search.js（tests/search.test.js 覆盖中文/英文/混合/短语/标题加权/排序/snippet/空结果/limit/path_prefix/性能）
+- [x] T4 库管理 + CLI：src/libraries.js + 完整 src/cli.js（add/remove/list/index/search/stats、--json、中文报错；mcp/install/serve 占位）（tests/cli.test.js 子进程全流程）
 - [ ] T5 MCP 服务：src/mcp.js（stdio + HTTP）
 - [ ] T6 多客户端接入：src/install.js
 - [ ] T7（P1）本地检索面板：src/serve.js
@@ -190,4 +190,6 @@ JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `comman
 - 2026-12-17 —— 决策：docx 的 w:tab 按契约转空格而非 \t（理由：契约明确"w:tab 转空格"）。
 - 2026-12-17 —— 决策：隐私文件名检查先于"隐藏文件"检查（理由：`.env` 既是隐私也是隐藏文件，计入 privacy 统计更有用）。
 - 2026-12-17 —— 决策：Markdown 标题行自成一块（其后无空行的段落并入该块），块行号按真实行号记录（理由：契约"按标题与空行切段"，标题块与段落块分离可保留精确行号）。
+- 2026-12-17 —— 决策：标题词以 0.5 半权重计入 chunk tf（理由：title 加权 ×2.5 由 titleTokenSets 判定，tf 半权重避免标题词主导长度归一化）。
+- 2026-12-17 —— 决策：CLI 输出表格用制表符分隔而非复杂对齐（理由：Windows 控制台 CJK 对齐不可靠）。
 - （后续决策追加在此）
