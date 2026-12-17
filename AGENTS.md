@@ -168,7 +168,7 @@ JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `comman
 
 - [x] T0 脚手架：package.json（name: docdex、type: module、bin、scripts.test）、LICENSE(MIT)、.gitignore、README 占位、本文件、.github/workflows/tests.yml（Node 20/22/24 矩阵）、bin/docdex.js + src/cli.js 最小入口（--help / --version）
 - [x] T1 文本抽取层：src/extract.js + src/zip.js（tests/extract.test.js 覆盖 md/txt/html/docx、BOM/CRLF、zip 安全防护）
-- [ ] T2 扫描与增量索引：src/paths.js + src/indexer.js
+- [x] T2 扫描与增量索引：src/paths.js + src/indexer.js（tests/indexer.test.js 覆盖增/改/删增量、行号、隐私跳过、隐藏目录/二进制/超限/损坏 docx、原子写）
 - [ ] T3 检索引擎：src/search.js
 - [ ] T4 库管理 + CLI：src/libraries.js + 完整 src/cli.js
 - [ ] T5 MCP 服务：src/mcp.js（stdio + HTTP）
@@ -188,4 +188,6 @@ JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `comman
   目录参数兼容 Node 18/20/22/24）。
 - 2026-12-17 —— 决策：HTML 块级闭合标签转换为空行（\n\n）而非单换行（理由：空行分段与分块器一致，段落边界更干净）。
 - 2026-12-17 —— 决策：docx 的 w:tab 按契约转空格而非 \t（理由：契约明确"w:tab 转空格"）。
+- 2026-12-17 —— 决策：隐私文件名检查先于"隐藏文件"检查（理由：`.env` 既是隐私也是隐藏文件，计入 privacy 统计更有用）。
+- 2026-12-17 —— 决策：Markdown 标题行自成一块（其后无空行的段落并入该块），块行号按真实行号记录（理由：契约"按标题与空行切段"，标题块与段落块分离可保留精确行号）。
 - （后续决策追加在此）
