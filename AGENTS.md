@@ -171,8 +171,8 @@ JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `comman
 - [x] T2 扫描与增量索引：src/paths.js + src/indexer.js（tests/indexer.test.js 覆盖增/改/删增量、行号、隐私跳过、隐藏目录/二进制/超限/损坏 docx、原子写）
 - [x] T3 检索引擎：src/search.js（tests/search.test.js 覆盖中文/英文/混合/短语/标题加权/排序/snippet/空结果/limit/path_prefix/性能）
 - [x] T4 库管理 + CLI：src/libraries.js + 完整 src/cli.js（add/remove/list/index/search/stats、--json、中文报错；mcp/install/serve 占位）（tests/cli.test.js 子进程全流程）
-- [ ] T5 MCP 服务：src/mcp.js（stdio + HTTP）
-- [ ] T6 多客户端接入：src/install.js
+- [x] T5 MCP 服务：src/mcp.js（stdio + HTTP POST /mcp，6 个工具与协议全部实现）（tests/mcp.test.js 子进程 stdio + HTTP 端到端）
+- [x] T6 多客户端接入：src/install.js + cli install 命令（tests/install.test.js 临时 HOME 覆盖 6 目标、幂等、备份、卸载、非法 JSON、codex 托管块）
 - [ ] T7（P1）本地检索面板：src/serve.js
 - [ ] T8 文档与收尾：README.md、docs/mcp-tools.md、CHANGELOG.md、冒烟测试
 
@@ -192,4 +192,6 @@ JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `comman
 - 2026-12-17 —— 决策：Markdown 标题行自成一块（其后无空行的段落并入该块），块行号按真实行号记录（理由：契约"按标题与空行切段"，标题块与段落块分离可保留精确行号）。
 - 2026-12-17 —— 决策：标题词以 0.5 半权重计入 chunk tf（理由：title 加权 ×2.5 由 titleTokenSets 判定，tf 半权重避免标题词主导长度归一化）。
 - 2026-12-17 —— 决策：CLI 输出表格用制表符分隔而非复杂对齐（理由：Windows 控制台 CJK 对齐不可靠）。
+- 2026-12-17 —— 决策：安装目标写在用户 HOME（os.homedir()，Windows 读 USERPROFILE），与 DOCDEX_HOME 无关（理由：契约规定 ~/.qoder-cn 等客户端级配置；测试通过 HOME+USERPROFILE 覆盖）。
+- 2026-12-17 —— 决策：目标文件不存在时直接创建；文件存在但 JSON 非法则跳过不修改（理由：全新安装需要建文件；损坏文件不应被破坏）。
 - （后续决策追加在此）

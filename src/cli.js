@@ -1,5 +1,6 @@
 // src/cli.js —— 参数解析与命令分发
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { docdexHome } from "./paths.js";
@@ -7,6 +8,7 @@ import { addLibrary, removeLibrary, listLibraries, resolveLibrary, LibraryError 
 import { buildIndex, readIndexWithSize } from "./indexer.js";
 import { searchDocs } from "./search.js";
 import { startStdioServer, startHttpServer } from "./mcp.js";
+import { applyTargets, resolveTargets, TARGETS } from "./install.js";
 
 const PKG_PATH = fileURLToPath(new URL("../package.json", import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(PKG_PATH, "utf8"));
@@ -24,6 +26,7 @@ export const HELP_TEXT = `docdex ${VERSION} —— 本地文档索引 + MCP 服�
   docdex search <query...> [--library 名字] [--limit n] [--json]
   docdex mcp [--http] [--port 4318] [--host 127.0.0.1]
   docdex install [--targets a,b | --all] [--uninstall] [--print] [--dry-run]
+                                  接入 AI 客户端（qoder-cn/workbuddy/codebuddy/cursor/claude-code/codex）
   docdex serve [--port 4319]             本地检索面板
   docdex --help / --version
 
@@ -192,7 +195,27 @@ function cmdSearch(positional, flags) {
 }
 
 function cmdInstall(positional, flags) {
-  process.stdout.write("install 命令将在 T6 接入（多客户端 MCP 配置写入）。\n");
+  // 注意：客户端配置写在用户 HOME（~/.qoder-cn 等），与 DOCDEX_HOME 无关
+  const home = os.homedir();
+  const mode = flags.uninstall ? "remove" : "install";
+  let ids;
+  try {
+    ids = resolveTargets(flags);
+  } catch (err) {
+    fail(err.message, 2);
+  }
+  if (!ids.length) fail("请指定接入目标：--all 全部客户端，或 --targets qoder-cn,cursor 等（运行 docdex install --help 查看）", 2);
+  const dryRun = Boolean(flags["dry-run"]) || Boolean(flags.print);
+  const results = applyTargets(home, ids, mode, { dryRun });
+  for (const r of results) {
+    if (r.action === "skipped") {
+      process.stderr.write(`跳过「${r.target}」：${r.reason}\n`);
+    } else if (dryRun) {
+      process.stdout.write(`[预览] ${r.target}：将${mode === "remove" ? "移除" : "写入"} ${r.file}\n`);
+    } else {
+      process.stdout.write(`已${mode === "remove" ? "卸载" : "写入"}「${r.target}」：${r.file}\n`);
+    }
+  }
 }
 
 function cmdServe(positional, flags) {
