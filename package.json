@@ -1,0 +1,22 @@
+{
+  "name": "docdex",
+  "version": "0.1.0",
+  "description": "本地文档索引 + MCP 服务（零第三方依赖）：把本地文件夹注册成资料库，一键接入 AI 客户端",
+  "type": "module",
+  "bin": {
+    "docdex": "bin/docdex.js"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=18.18"
+  },
+  "keywords": [
+    "mcp",
+    "docs",
+    "index",
+    "local-first"
+  ],
+  "license": "MIT"
+}

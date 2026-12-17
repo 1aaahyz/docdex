@@ -1,0 +1,189 @@
+# AGENTS.md —— docdex 项目约定与接口契约
+
+> 本文件是 docdex（本地资料柜）的开发约定、接口契约与任务清单。任何改动代码前先读这里；
+> 若实现与契约冲突，**先更新本文件并说明原因**，再改代码。
+
+## 1. 项目定位
+
+docdex 是一个**零第三方依赖**的 Node.js 本地文档索引 + MCP 服务：
+
+- 一条命令把本地文件夹注册成"资料库"（`docdex add <path>`），自动建立全文索引；
+- 一键写入豆包 / Qoder CN / WorkBuddy / CodeBuddy / Cursor / Claude Code / Codex 等
+  支持 MCP 的 AI 客户端配置（`docdex install --all`）；
+- AI 通过 MCP 工具检索本地文档、带出处引用、读原文；
+- **所有数据留在本机，绝不上传。**
+
+## 2. 硬性约束
+
+1. **零第三方运行时依赖**：`package.json` 的 `dependencies` 必须为空，只用 Node 内置模块。
+2. **ESM**：`"type": "module"`；兼容 **Node ≥ 18.18**：
+   禁用 `import.meta.dirname`、`node:sqlite`、`Array.prototype.group` 等高版本/实验 API。
+3. 跨平台、Windows 优先；代码标识符用英文，文档 / CLI 提示 / 报错用中文。
+4. 测试用 `node:test` + `node:assert/strict`，不联网；
+   用环境变量 `DOCDEX_HOME` 与临时 HOME（Windows 测试里同时设置 `HOME` 与 `USERPROFILE`）隔离。
+5. 日志与报错走 **stderr**；MCP stdio 模式 stdout **只能输出协议 JSON**（一行一条，禁止杂讯）。
+6. 仓库根为 `D:\docdex`（本机）；本地 git commit，**不 push**，不写任何密钥。
+7. 本机运行时索引数据放 `D:\docdex-data`，通过 `DOCDEX_HOME=D:\docdex-data` 指定
+   （不存在则自动创建）。产品代码默认值仍为 `~/.docdex`，**不得写死 D 盘路径**；
+   `DOCDEX_HOME` 可覆盖默认值这一点必须在 `src/paths.js` 实现并写进 README。
+8. 可参考（但不得 import、不得复制成依赖）本机 `pingshentuan` 项目的
+   `src/agent.js`（多客户端 MCP 配置）、`src/zip.js`、`src/collection.js`（zip / 文本抽取）。
+9. 遇到歧义选更保守、更简单的方案，并写进本文件"决策记录"。
+
+## 3. 目录与模块边界
+
+```
+bin/docdex.js       CLI 入口（第一行 #!/usr/bin/env node）
+src/paths.js        DOCDEX_HOME（默认 ~/.docdex，可被环境变量覆盖）；config.json / index/<library>.json 路径；ensureHome
+src/libraries.js    资料库注册表（add / remove / list / resolve）
+src/extract.js      md / markdown / txt / html / htm / docx 文本抽取
+src/zip.js          零依赖 zip 读取（stored + deflate；路径穿越与大条目防护）
+src/indexer.js      扫描、忽略规则、分块、增量索引、统计
+src/search.js       分词 + BM25 + 片段（snippet）
+src/mcp.js          MCP stdio 服务 + Streamable HTTP（POST /mcp 无状态 JSON 响应）
+src/install.js      多客户端 MCP 配置一键写入 / 卸载
+src/serve.js        （P1）本地检索面板
+src/cli.js          参数解析与命令分发
+tests/*.test.js     单元 / 集成测试
+AGENTS.md           项目约定 + 接口契约 + 任务清单 + 决策记录
+README.md  LICENSE(MIT)  .gitignore  CHANGELOG.md  docs/mcp-tools.md  .github/workflows/tests.yml
+```
+
+## 4. 数据契约
+
+1. 配置 `<DOCDEX_HOME>/config.json`：
+
+```json
+{
+  "version": 1,
+  "libraries": {
+    "<name>": { "name": "...", "path": "绝对路径", "addedAt": "ISO 时间" }
+  }
+}
+```
+
+2. 索引 `<DOCDEX_HOME>/index/<library>.json`：
+
+```json
+{
+  "version": 1,
+  "library": "name",
+  "root": "绝对路径",
+  "builtAt": "ISO 时间",
+  "files": {
+    "<相对路径（统一用 / 分隔）>": {
+      "mtimeMs": 0, "size": 0, "sha256": "…", "title": "…", "chars": 0,
+      "chunks": [ { "id": 0, "heading": "父标题 > 子标题", "lineStart": 1, "lineEnd": 20, "text": "…" } ]
+    }
+  }
+}
+```
+
+3. 索引写入**原子化**：先写同目录临时文件再 rename。
+4. **增量更新**：`mtimeMs` + `size` 未变且有 `sha256` 则跳过；变化则重算 sha256 并重建该文件 chunks；
+   已删除的文件从索引移除。
+
+## 5. 扫描、忽略与分块规则
+
+1. 默认索引：`.md` `.markdown` `.txt` `.html` `.htm` `.docx`
+2. 跳过目录：`.git` `node_modules` `dist` `build` `.next` `coverage` `.venv` `venv` `.idea` `.vscode`，
+   以及所有以 `.` 开头的隐藏目录/文件和符号链接。
+3. 隐私默认跳过（按文件名匹配，不区分大小写）：
+   `.env` `.env.*` `*.pem` `*.key` `*.p12` `*.pfx` `id_rsa*` `id_ed25519*` `credentials*` `secrets*`
+4. 跳过 >2MB 文件、二进制文件（含 NUL 字节）、无法解析的 docx/zip；
+   单个文件解析失败只记入 skipped 统计，不中断整体索引。
+5. 分块：按 Markdown 标题与空行切段，单个 chunk 约 ≤1200 字符，
+   保留连续行号 `lineStart` / `lineEnd`（从 1 起）与最近标题路径 `heading`；
+   txt/docx 按段落聚合；docx 段落以换行分隔，行号按段落顺序给出；
+   文件 `title` 取首个 H1（没有则取文件名去扩展名）。
+
+## 6. 检索规则（src/search.js）
+
+1. 分词：英文/数字转小写按非字母数字切词；连续中日韩字符切成**重叠二元组**（长度 1 时保留单字）。
+2. 查询解析：支持双引号短语（命中短语额外加分），其余按词处理。
+3. 打分：BM25（k1=1.2, b=0.75），标题命中 ×2.5，heading 命中 ×1.6。
+4. 返回结构（按分数降序）：
+   `{ library, path, title, heading, lineStart, lineEnd, score, snippet }`；
+   snippet 取首个命中词前后约 60 字，换行替空格，超长两端加省略号。
+5. 空查询、无结果都不抛错（返回空数组）。
+6. 性能：1 万 chunk 规模下内存检索应在秒级内完成（不做 O(n²) 扫描）。
+
+## 7. MCP 工具契约（tools/list 必须暴露这 6 个；description 里写清
+"回答时请引用 文件路径 第X行"）
+
+| 工具 | 参数 | 返回 |
+| --- | --- | --- |
+| `search_docs` | `{ query, library?, limit?（默认 8，最大 20）, path_prefix? }` | 文本列表：`序号. [library] path · 标题 · L起-L止 · 分数`，下一行 `> snippet`；末尾提示可用 read_doc 读原文 |
+| `read_doc` | `{ path, library?, start_line?, end_line? }` | 行号文本 `"12\| 原文"`；默认从第 1 行起最多 200 行；单次上限 400 行 / 24000 字符；超出截断并提示；不存在返回 isError |
+| `outline_doc` | `{ path, library? }` | Markdown 标题树（含行号）；非 md 文件返回段落 / 前若干行首句大纲 |
+| `list_docs` | `{ library?, path_prefix?, limit?（默认 50，最大 200） }` | 已索引文件列表（library、path、title、chars、mtime） |
+| `library_stats` | `{}` | 各库路径、文件数、chunk 数、索引大小、builtAt、skipped 摘要 |
+| `reindex` | `{ library?, force? }` | `{ added, updated, removed, unchanged }` |
+
+- library 省略规则：search / list / stats 覆盖全部库；read / outline 在所有库按 path 匹配，
+  唯一才生效，多个匹配返回 isError 并提示指定 library。
+- 协议要求（src/mcp.js）：
+  - JSON-RPC 2.0：支持 `initialize`（协商并回显 protocolVersion，serverInfo
+    `{ name: "docdex", version }`，capabilities.tools）、`notifications/initialized`、`ping`、
+    `tools/list`、`tools/call`；错误码 -32700（解析失败）/ -32601（未知方法）/ -32602（参数错误）；
+    未知工具 / 参数校验失败返回 **isError 结果**。
+  - stdio 传输：按行读取 JSON；stdout 只输出协议 JSON；日志走 stderr。
+  - Streamable HTTP：`POST /mcp` 无状态直接返回 `application/json`；
+    `GET /health` 返回 `{ "ok": true }`；默认只绑 `127.0.0.1:4318`（可用 `--port` / `--host` 覆盖）；
+    POST 以外的方法返回 405。
+- 参数校验手写，不引第三方库。
+
+## 8. CLI 命令（bin/docdex.js）
+
+- `docdex add <path> [--name 名称]` 注册资料库并首次建索引；name 默认取文件夹名，重名报错
+- `docdex remove <name>` 删除资料库与索引
+- `docdex list` 列出资料库
+- `docdex stats` 输出各库统计
+- `docdex index [name] [--force]` 省略 name 时索引全部库
+- `docdex search <query...> [--library 名字] [--limit n] [--json]`
+- `docdex mcp [--http] [--port 4318] [--host 127.0.0.1]`
+- `docdex install [--targets a,b | --all] [--uninstall] [--print] [--dry-run]`
+- `docdex serve [--port 4319]`（P1）本地检索面板
+- `docdex --help / --version`；错误信息中文、可操作，退出码非 0；未注册资料库时给引导提示。
+
+## 9. 多客户端接入（src/install.js）
+
+JSON 文件统一写入 `mcpServers.docdex = { command, args }`，其中 `command` 用
+`process.execPath`，args 用 `[<入口文件绝对路径>, "mcp"]`（运行时取入口文件绝对路径）。
+
+| 目标 | 配置位置 | 说明 |
+| --- | --- | --- |
+| qoder-cn | `~/.qoder-cn/mcp.json` | mcpServers |
+| workbuddy | `~/.workbuddy/mcp.json` | mcpServers |
+| codebuddy | `~/.codebuddy/mcp.json` | mcpServers |
+| cursor | `~/.cursor/mcp.json` | mcpServers |
+| claude-code | `~/.claude.json` | 顶层 mcpServers |
+| codex | `~/.codex/config.toml` | 托管块：`# >>> docdex` 与 `# <<< docdex` 之间写 `[mcp_servers.docdex]` 的 command 与 args；重复安装只替换块内内容 |
+
+规则：幂等合并，保留其他 server 项；首次修改前备份为 `<文件>.docdex.bak`（已有备份不覆盖）；
+父目录不存在则跳过该目标并报告；JSON 非法则跳过不破坏原文件；`--uninstall` 只移除 docdex 项
+（codex 删除托管块）；`--print` / `--dry-run` 不写盘只输出将要执行的动作；不写任何密钥。
+
+## 10. 任务清单（严格按顺序执行；每项完成：更新本文件勾选 → 跑全量测试 → 本地 git commit）
+
+- [x] T0 脚手架：package.json（name: docdex、type: module、bin、scripts.test）、LICENSE(MIT)、.gitignore、README 占位、本文件、.github/workflows/tests.yml（Node 20/22/24 矩阵）、bin/docdex.js + src/cli.js 最小入口（--help / --version）
+- [ ] T1 文本抽取层：src/extract.js + src/zip.js
+- [ ] T2 扫描与增量索引：src/paths.js + src/indexer.js
+- [ ] T3 检索引擎：src/search.js
+- [ ] T4 库管理 + CLI：src/libraries.js + 完整 src/cli.js
+- [ ] T5 MCP 服务：src/mcp.js（stdio + HTTP）
+- [ ] T6 多客户端接入：src/install.js
+- [ ] T7（P1）本地检索面板：src/serve.js
+- [ ] T8 文档与收尾：README.md、docs/mcp-tools.md、CHANGELOG.md、冒烟测试
+
+## 11. 决策记录
+
+> 遇到歧义时在此记录最终选择与理由。格式：`日期 —— 决策：…（理由：…）`
+
+- 2026-12-17 —— 决策：仓库根为本机 `D:\docdex`；运行时数据目录默认 `~/.docdex`，
+  本机通过 `DOCDEX_HOME=D:\docdex-data` 覆盖（理由：满足约束 7，产品代码不写死盘符）。
+- 2026-12-17 —— 决策：CLI 错误退出码统一为 2（用法/参数错误）与 1（运行时错误）（理由：可区分、可脚本化）。
+- 2026-12-17 —— 决策：测试命令用 `node --test tests/`（目录参数）在本机 Windows 验证，
+  package.json 脚本保持契约要求的 `node --test tests/*.test.js`（理由：cmd 不做 glob 展开，
+  目录参数兼容 Node 18/20/22/24）。
+- （后续决策追加在此）
