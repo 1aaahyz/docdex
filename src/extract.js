@@ -76,22 +76,57 @@ export function extractDocx(buffer) {
 }
 
 /**
+ * 编码探测解码：先 UTF-8 fatal 校验，失败用 GBK 兜底（两者都失败抛错）。
+ * @param {Buffer} buffer 文件内容
+ * @returns {{ text: string, encoding: "utf8" | "gbk" }} encoding 记录解码方式（供统计）
+ */
+export function decodeTextBuffer(buffer) {
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  try {
+    return { text: normalizeText(new TextDecoder("utf-8", { fatal: true }).decode(buf)), encoding: "utf8" };
+  } catch {
+    // UTF-8 校验失败：Windows 中文遗留文档多为 GBK
+    try {
+      return { text: normalizeText(new TextDecoder("gbk").decode(buf)), encoding: "gbk" };
+    } catch {
+      throw new Error("无法解码文件内容（既非 UTF-8 也非 GBK）");
+    }
+  }
+}
+
+/**
  * 按文件名与内容抽取文本。
  * @param {string} filename 文件名
  * @param {Buffer} buffer 文件内容
  * @returns {string} 规范化文本
- * @throws 不支持的扩展名 / docx 无法解析时抛错（由索引器捕获记入 skipped）
+ * @throws 不支持的扩展名 / docx 无法解析 / 编码无法识别时抛错（由索引器捕获记入 skipped）
  */
 export function extractText(filename, buffer) {
   const ext = path.extname(filename || "").toLowerCase();
   if (ext === ".md" || ext === ".markdown" || ext === ".txt") {
-    return normalizeText(buffer.toString("utf8"));
+    return decodeTextBuffer(buffer).text;
   }
   if (ext === ".html" || ext === ".htm") {
-    return htmlToText(buffer.toString("utf8"));
+    return htmlToText(decodeTextBuffer(buffer).text);
   }
   if (ext === ".docx") {
     return extractDocx(buffer);
+  }
+  throw new Error(`不支持的文件类型：${ext || "(无扩展名)"}（支持 md/markdown/txt/html/htm/docx）`);
+}
+
+/** 同 extractText，但额外返回解码方式（encoding），供索引器统计 GBK 收录数 */
+export function extractTextDetailed(filename, buffer) {
+  const ext = path.extname(filename || "").toLowerCase();
+  if (ext === ".md" || ext === ".markdown" || ext === ".txt") {
+    return decodeTextBuffer(buffer);
+  }
+  if (ext === ".html" || ext === ".htm") {
+    const decoded = decodeTextBuffer(buffer);
+    return { text: htmlToText(decoded.text), encoding: decoded.encoding };
+  }
+  if (ext === ".docx") {
+    return { text: extractDocx(buffer), encoding: "utf8" };
   }
   throw new Error(`不支持的文件类型：${ext || "(无扩展名)"}（支持 md/markdown/txt/html/htm/docx）`);
 }

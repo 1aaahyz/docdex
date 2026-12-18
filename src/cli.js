@@ -40,7 +40,11 @@ function fail(message, code = 1) {
   process.exit(code);
 }
 
-/** 解析 flags：返回 { _: 位置参数, flags: {name: value} } */
+/** 解析 flags：返回 { _: 位置参数, flags: {name: value} }
+ *  值型 flag 白名单：只有列出的 flag 才消费下一个 token；
+ *  布尔 flag（--json / --force / --http 等）不吞位置参数（docdex search --json BM25） */
+const VALUE_FLAGS = new Set(["name", "library", "limit", "port", "host", "targets", "path-prefix"]);
+
 function parseArgs(argv) {
   const positional = [];
   const flags = {};
@@ -55,7 +59,7 @@ function parseArgs(argv) {
         flags[body.slice(3)] = false;
       } else {
         const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith("--")) {
+        if (next !== undefined && !next.startsWith("--") && VALUE_FLAGS.has(body)) {
           flags[body] = next;
           i += 1;
         } else {

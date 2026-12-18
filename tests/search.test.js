@@ -204,6 +204,23 @@ test("library 过滤：只搜指定库", () => {
   assert.equal(r[0].library, "other");
 });
 
+test("分词：CJK 扩展 B 区（U+20000+）按码点成二元组", () => {
+  assert.deepEqual(tokenize("𠀀字"), ["𠀀字"]);
+  assert.deepEqual(tokenize("汉字𠀀"), ["汉字", "字𠀀"]);
+});
+
+test("单字 CJK 查询可召回（BM25 未命中时正文子串兜底）", () => {
+  const libs = [makeLib("demo", guideFiles)];
+  // 索引侧只有二元组（"检索"），查询"检"应通过兜底召回命中 guide.md
+  const r = searchDocs(libs, { query: "检" });
+  assert.equal(r.length, 1);
+  assert.ok(r[0].path.includes("guide.md"));
+  assert.ok(r[0].score > 0);
+  // 不含该字的文档不召回
+  const none = searchDocs(libs, { query: "不存在字" });
+  assert.equal(none.length, 0);
+});
+
 test("性能：1 万 chunk 秒级内完成", () => {
   const files = {};
   for (let i = 0; i < 10000; i++) {

@@ -103,6 +103,52 @@ test("扫描：忽略规则（隐藏目录、node_modules、隐私、二进制�
   assert.equal(skipped.parseError, 1);
 });
 
+test("隐私跳过加宽：secret/token/aws-credentials 默认跳过，词边界不误伤", async (t) => {
+  const lib = fs.mkdtempSync(path.join(os.tmpdir(), "docdex-privacy-"));
+  fs.writeFileSync(path.join(lib, "secret.md"), "不应索引");
+  fs.writeFileSync(path.join(lib, "token.md"), "不应索引");
+  fs.writeFileSync(path.join(lib, "aws-credentials.md"), "不应索引");
+  fs.writeFileSync(path.join(lib, "passwords.txt"), "不应索引");
+  fs.writeFileSync(path.join(lib, "awesome.md"), "词边界不应误伤：应索引");
+  fs.writeFileSync(path.join(lib, "flaws.md"), "词边界不应误伤：应索引");
+  fs.writeFileSync(path.join(lib, "guide.md"), "# 指南\n\n正文\n");
+  fs.writeFileSync(path.join(lib, "aws-guide.md"), "云服务笔记：应索引");
+  fs.writeFileSync(path.join(lib, "github-actions.md"), "CI 笔记：应索引");
+
+  const { files, skipped } = scanLibrary(lib);
+  assert.deepEqual(files.map((f) => f.rel), ["awesome.md", "aws-guide.md", "flaws.md", "github-actions.md", "guide.md"]);
+  assert.equal(skipped.privacy, 4); // secret.md / token.md / aws-credentials.md / passwords.txt
+});
+
+test("隐私覆盖开关：DOCDEX_INCLUDE_SENSITIVE=1 时敏感文件可索引", async (t) => {
+  const lib = fs.mkdtempSync(path.join(os.tmpdir(), "docdex-override-"));
+  fs.writeFileSync(path.join(lib, "secret.md"), "内容");
+  const prev = process.env.DOCDEX_INCLUDE_SENSITIVE;
+  process.env.DOCDEX_INCLUDE_SENSITIVE = "1";
+  try {
+    const { files, skipped } = scanLibrary(lib);
+    assert.deepEqual(files.map((f) => f.rel), ["secret.md"]);
+    assert.equal(skipped.privacy, 0);
+  } finally {
+    if (prev === undefined) delete process.env.DOCDEX_INCLUDE_SENSITIVE;
+    else process.env.DOCDEX_INCLUDE_SENSITIVE = prev;
+  }
+});
+
+test("GBK 夹具：UTF-8 校验失败按 GBK 兜底解码并计入 gbk 统计", async (t) => {
+  const lib = fs.mkdtempSync(path.join(os.tmpdir(), "docdex-gbk-"));
+  // "你好 BM25" 的 GBK 字节（你好 = C4 E3 BA C3）
+  fs.writeFileSync(path.join(lib, "gbk.txt"), Buffer.from([0xc4, 0xe3, 0xba, 0xc3, 0x20, 0x42, 0x4d, 0x32, 0x35]));
+  fs.writeFileSync(path.join(lib, "utf8.md"), "# 标题\n\n正文内容\n");
+
+  const { files, skipped } = scanLibrary(lib);
+  assert.deepEqual(files.map((f) => f.rel), ["gbk.txt", "utf8.md"]);
+  assert.equal(skipped.gbk, 1);
+  const gbkFile = files.find((f) => f.rel === "gbk.txt");
+  assert.equal(gbkFile.title, "gbk");
+  assert.ok(gbkFile.chunks[0].text.includes("你好 BM25"), "GBK 内容应正确解码");
+});
+
 test("分块：Markdown 按标题与空行切段（标题自成一块）、行号与标题路径正确", () => {
   const text = "# 使用指南\n\n第一段内容\n\n## 安装\n\n安装说明内容\n\n### 细节\n\n细节内容\n";
   const { title, chunks } = chunkFile("guide.md", text);

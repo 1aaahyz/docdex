@@ -150,3 +150,14 @@ test("search --limit 生效", async (t) => {
   assert.equal(r.code, 0);
   assert.equal(JSON.parse(r.stdout).length, 3);
 });
+
+test("search --json 置于位置参数之前：布尔 flag 不吞查询词", async (t) => {
+  const home = tmpHome(t);
+  const lib = makeLibDir("flagorder");
+  runCli(["add", lib, "--name", "flagorder"], { DOCDEX_HOME: home });
+  const r = runCli(["search", "--json", "BM25"], { DOCDEX_HOME: home });
+  assert.equal(r.code, 0, `--json 在前不应吞掉查询词（stderr: ${r.stderr || ""}）`);
+  const results = JSON.parse(r.stdout);
+  assert.ok(Array.isArray(results) && results.length >= 1);
+  assert.ok(results[0].path.includes("指南.md"));
+});

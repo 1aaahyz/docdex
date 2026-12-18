@@ -88,8 +88,12 @@ README.md  LICENSE(MIT)  .gitignore  CHANGELOG.md  docs/mcp-tools.md  .github/wo
 1. 默认索引：`.md` `.markdown` `.txt` `.html` `.htm` `.docx`
 2. 跳过目录：`.git` `node_modules` `dist` `build` `.next` `coverage` `.venv` `venv` `.idea` `.vscode`，
    以及所有以 `.` 开头的隐藏目录/文件和符号链接。
-3. 隐私默认跳过（按文件名匹配，不区分大小写）：
-   `.env` `.env.*` `*.pem` `*.key` `*.p12` `*.pfx` `id_rsa*` `id_ed25519*` `credentials*` `secrets*`
+3. 隐私默认跳过（按文件名匹配，不区分大小写，词边界子串匹配）：`.env` / `.env.*` /
+   `*.pem` / `*.key` / `*.p12` / `*.pfx`，以及文件名含 secret / token / password /
+   credential / apikey / api-key / api_key / access-key / access_key / private-key /
+   private_key / id_rsa / id_ed25519 等常见凭据名（aws/azure/github 等普通笔记名不误伤；凭据类如 aws-credentials.md 由 credential 命中）
+   （如 secret.md、token.md、aws-credentials.md）；环境变量 `DOCDEX_INCLUDE_SENSITIVE=1`
+   可显式覆盖本次索引。
 4. 跳过 >2MB 文件、二进制文件（含 NUL 字节）、无法解析的 docx/zip；
    单个文件解析失败只记入 skipped 统计，不中断整体索引。
 5. 分块：按 Markdown 标题与空行切段，单个 chunk 约 ≤1200 字符，
@@ -99,7 +103,9 @@ README.md  LICENSE(MIT)  .gitignore  CHANGELOG.md  docs/mcp-tools.md  .github/wo
 
 ## 6. 检索规则（src/search.js）
 
-1. 分词：英文/数字转小写按非字母数字切词；连续中日韩字符切成**重叠二元组**（长度 1 时保留单字）。
+1. 分词：英文/数字转小写按非字母数字切词；连续中日韩字符（含扩展 B 区 U+20000+，
+   u 标志 + 码点迭代）切成**重叠二元组**（长度 1 时保留单字）。单字 CJK 查询在 BM25
+   未命中时按正文子串兜底召回（查询侧方案，不改索引，排序不受影响）。
 2. 查询解析：支持双引号短语（命中短语额外加分），其余按词处理。
 3. 打分：BM25（k1=1.2, b=0.75），标题命中 ×2.5，heading 命中 ×1.6。
 4. 返回结构（按分数降序）：
@@ -114,7 +120,7 @@ README.md  LICENSE(MIT)  .gitignore  CHANGELOG.md  docs/mcp-tools.md  .github/wo
 | 工具 | 参数 | 返回 |
 | --- | --- | --- |
 | `search_docs` | `{ query, library?, limit?（默认 8，最大 20）, path_prefix? }` | 文本列表：`序号. [library] path · 标题 · L起-L止 · 分数`，下一行 `> snippet`；末尾提示可用 read_doc 读原文 |
-| `read_doc` | `{ path, library?, start_line?, end_line? }` | 行号文本 `"12\| 原文"`；默认从第 1 行起最多 200 行；单次上限 400 行 / 24000 字符；超出截断并提示；不存在返回 isError |
+| `read_doc` | `{ path, library?, start_line?, end_line? }` | 行号文本 `"12\| 原文"`；**行号基准 = 抽取文本**（docx/html 按抽取文本计行，与 search_docs 一致；md/txt 按编码探测后原文）；默认从第 1 行起最多 200 行；单次上限 400 行 / 24000 字符（显式 end_line 同样受限，超出截断并提示）；不存在返回 isError |
 | `outline_doc` | `{ path, library? }` | Markdown 标题树（含行号）；非 md 文件返回段落 / 前若干行首句大纲 |
 | `list_docs` | `{ library?, path_prefix?, limit?（默认 50，最大 200） }` | 已索引文件列表（library、path、title、chars、mtime） |
 | `library_stats` | `{}` | 各库路径、文件数、chunk 数、索引大小、builtAt、skipped 摘要 |

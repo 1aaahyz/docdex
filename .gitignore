@@ -7,3 +7,7 @@ desktop.ini
 coverage/
 dist/
 *.tmp
+.env
+.env.local
+.env*.local
+.docdex/

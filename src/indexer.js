@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { ensureHome, indexPath } from "./paths.js";
-import { extractText } from "./extract.js";
+import { extractTextDetailed } from "./extract.js";
 
 export const INDEXED_EXTS = new Set([".md", ".markdown", ".txt", ".html", ".htm", ".docx"]);
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -16,13 +16,29 @@ const SKIP_DIRS = new Set([
 ]);
 
 // 隐私默认跳过（按文件名匹配，不区分大小写）
-const PRIVACY_PATTERNS = [
-  /^\.env(\..*)?$/i, /\.pem$/i, /\.key$/i, /\.p12$/i, /\.pfx$/i,
-  /^id_rsa/i, /^id_ed25519/i, /^credentials/i, /^secrets/i,
+// 扩展名类：.pem/.key/.p12/.pfx；子串类：词边界匹配（前后须为非字母数字或串首尾），
+// 避免 "awesome.md" 误伤 "aws" 这类假阳性；可用 DOCDEX_INCLUDE_SENSITIVE=1 显式覆盖。
+const PRIVACY_EXTS = [".pem", ".key", ".p12", ".pfx"];
+const PRIVACY_SUBSTRINGS = [
+  "secret", "token", "password", "credential", "apikey", "api-key", "api_key",
+  "access-key", "access_key", "private-key", "private_key",
+  "id_rsa", "id_ed25519",
 ];
 
 function isPrivacyFileName(name) {
-  return PRIVACY_PATTERNS.some((re) => re.test(name));
+  if (process.env.DOCDEX_INCLUDE_SENSITIVE === "1") return false; // 显式覆盖
+  const lower = String(name || "").toLowerCase();
+  if (lower === ".env" || lower.startsWith(".env.")) return true;
+  const stem = lower.replace(/\.[^.]+$/, ""); // 去扩展名后匹配
+  for (const ext of PRIVACY_EXTS) {
+    if (lower.endsWith(ext)) return true;
+  }
+  for (const kw of PRIVACY_SUBSTRINGS) {
+    // 词边界：前后不能是字母/数字（允许 s 后缀，如 secrets / credentials）
+    const re = new RegExp(`(^|[^a-z0-9])${kw}s?([^a-z0-9]|$)`);
+    if (re.test(stem)) return true;
+  }
+  return false;
 }
 
 /** 扫描资料库根目录，返回可索引文件（已解析）与跳过统计 */
@@ -73,13 +89,15 @@ export function scanLibrary(root) {
         skipped.binary += 1;
         continue;
       }
-      let text;
+      let extracted;
       try {
-        text = extractText(ent.name, buffer);
+        extracted = extractTextDetailed(ent.name, buffer);
       } catch {
         skipped.parseError += 1; // 单个文件解析失败不中断整体索引
         continue;
       }
+      if (extracted.encoding === "gbk") skipped.gbk = (skipped.gbk || 0) + 1; // 记录 GBK 解码收录数
+      const text = extracted.text;
       if (!text.trim()) { skipped.empty += 1; continue; }
       const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
       const { title, chunks } = chunkFile(ent.name, text);

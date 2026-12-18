@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 import zlib from "node:zlib";
 import {
   extractText,
+  extractTextDetailed,
   htmlToText,
   normalizeText,
   parseDocxXml,
+  decodeTextBuffer,
 } from "../src/extract.js";
 import { readZipEntries, isUnsafeZipEntryName, ZipError } from "../src/zip.js";
 
@@ -156,4 +158,20 @@ test("normalizeText 与 htmlToText 可独立使用", () => {
   assert.equal(normalizeText("\uFEFFabc\r\n\r\ndef"), "abc\n\ndef");
   assert.equal(htmlToText("<p>one</p><p>two</p>"), "one\n\ntwo");
   assert.equal(parseDocxXml("<w:p><w:r><w:t>空</w:t></w:r></w:p><w:p/>"), "空");
+});
+
+test("编码探测：UTF-8 正常；GBK 兜底解码并记录 encoding", () => {
+  // "你好 BM25" 的 GBK 字节（你好 = C4 E3 BA C3）
+  const gbkBuf = Buffer.from([0xc4, 0xe3, 0xba, 0xc3, 0x20, 0x42, 0x4d, 0x32, 0x35]);
+  const utf8 = decodeTextBuffer(Buffer.from("你好 BM25", "utf8"));
+  assert.equal(utf8.text, "你好 BM25");
+  assert.equal(utf8.encoding, "utf8");
+  const gbk = decodeTextBuffer(gbkBuf);
+  assert.equal(gbk.text, "你好 BM25");
+  assert.equal(gbk.encoding, "gbk");
+  // extractText 对 md/txt 走编码探测，html 走编码探测 + 抽取
+  assert.equal(extractText("gbk.txt", gbkBuf), "你好 BM25");
+  assert.equal(extractText("gbk.html", Buffer.concat([gbkBuf, Buffer.from("<p>!</p>")])), "你好 BM25!");
+  const detailed = extractTextDetailed("any.txt", Buffer.from([0xff, 0xfe, 0xfd]));
+  assert.equal(detailed.encoding, "gbk");
 });

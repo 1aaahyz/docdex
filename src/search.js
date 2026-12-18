@@ -6,7 +6,9 @@ const B = 0.75;
 const SNIPPET_RADIUS = 60;
 const MAX_LIMIT = 20;
 
-const TOKEN_RE = /[a-z0-9]+|[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]+/g;
+// u 标志：\u{20000}-\u{2fa1f} 覆盖 CJK 扩展 B 区（码点迭代，避免拆散代理对）
+const TOKEN_RE = /[a-z0-9]+|[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af\u{20000}-\u{2fa1f}]+/gu;
+const CJK_SINGLE_RE = /^[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af\u{20000}-\u{2fa1f}]$/u;
 
 /** 分词（输入通常已小写） */
 export function tokenize(text) {
@@ -17,8 +19,13 @@ export function tokenize(text) {
   while ((m = TOKEN_RE.exec(str)) !== null) {
     const s = m[0];
     if (s.length > 1 && !/^[a-z0-9]+$/.test(s)) {
-      if (s.length === 1) tokens.push(s);
-      else for (let i = 0; i + 1 < s.length; i++) tokens.push(s.slice(i, i + 2));
+      // 按码点切二元组（扩展 B 区等 astral 字符不会被拆成代理半字）
+      const cps = Array.from(s);
+      if (cps.length > 1) {
+        for (let i = 0; i + 1 < cps.length; i++) tokens.push(cps[i] + cps[i + 1]);
+      } else {
+        tokens.push(s);
+      }
     } else {
       tokens.push(s);
     }
@@ -138,6 +145,8 @@ export function searchDocs(libraries, options = {}) {
   if (!terms.length && !phrases.length) return [];
 
   const queryTokens = terms;
+  // 单字 CJK 查询：索引侧只收二元组，单字查询用子串兜底召回（查询侧方案，不改索引与排序）
+  const singleCharTerms = terms.filter((t) => CJK_SINGLE_RE.test(t));
   const wanted = library ? [library] : libraries.map((l) => l.name);
   const results = [];
   let hitQueryTokens = [...queryTokens];
@@ -165,6 +174,17 @@ export function searchDocs(libraries, options = {}) {
         if (titleTokenSets[di].has(term)) s *= 2.5;
         else if (headingTokenSets[di].has(term)) s *= 1.6;
         score += s;
+      }
+      // 单字 CJK 兜底：BM25 未命中但正文含该字时给固定分（标题含则 ×2.5）
+      if (score === 0 && singleCharTerms.length) {
+        const lowerText = doc.text.toLowerCase();
+        const lowerTitle = String(doc.title || "").toLowerCase();
+        for (const term of singleCharTerms) {
+          if (lowerText.includes(term)) {
+            score += lowerTitle.includes(term) ? 2.5 : 1;
+            break;
+          }
+        }
       }
       // 短语命中额外加分
       const lowerText = doc.text.toLowerCase();

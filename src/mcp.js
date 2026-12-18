@@ -10,6 +10,7 @@ import { docdexHome } from "./paths.js";
 import { listLibraries, resolveLibrary } from "./libraries.js";
 import { buildIndex, readIndexWithSize } from "./indexer.js";
 import { searchDocs } from "./search.js";
+import { extractText, decodeTextBuffer } from "./extract.js";
 
 const PKG = JSON.parse(fs.readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"));
 export const SERVER_INFO = { name: "docdex", version: PKG.version };
@@ -119,16 +120,19 @@ function isPositiveInt(v) {
   return Number.isInteger(v) && v > 0;
 }
 
-/** 在所有库中按 path 定位文件；返回 [{lib, rel}] */
+/** 在所有库中按 path 定位文件；返回 [{lib, rel}]（Windows 下大小写不敏感） */
 function locatePath(libraries, reqPath, libraryFilter) {
   const wanted = String(reqPath).replace(/\\/g, "/");
   const hits = [];
+  // Windows 文件系统不区分大小写；其他平台保持严格匹配
+  const ci = process.platform === "win32";
+  const eq = ci ? (a, b) => a.toLowerCase() === b.toLowerCase() : (a, b) => a === b;
   for (const lib of libraries) {
     if (libraryFilter && lib.name !== libraryFilter) continue;
     if (!lib.index) continue;
     for (const rel of Object.keys(lib.index.files)) {
       const full = (lib.index.root ? lib.index.root.replace(/\\/g, "/") : "") + "/" + rel;
-      if (full === wanted || rel === wanted) hits.push({ lib, rel });
+      if (eq(full, wanted) || eq(rel, wanted)) hits.push({ lib, rel });
     }
   }
   return hits;
@@ -188,7 +192,8 @@ function callReadDoc(libraries, args) {
   const abs = path.join(lib.index.root, ...rel.split("/"));
   let text;
   try {
-    text = fs.readFileSync(abs, "utf8");
+    // 行号基准 = 抽取文本（与 search_docs 一致）：docx/html 走抽取层，md/txt 走编码探测
+    text = extractText(rel, fs.readFileSync(abs));
   } catch {
     return toolResult(`无法读取文件：${abs}`, true);
   }
@@ -197,6 +202,11 @@ function callReadDoc(libraries, args) {
   let end = args.end_line ?? Math.min(lines.length, start + 199);
   if (end > lines.length) end = lines.length;
   const truncation = [];
+  // 显式 end_line 同样受单次 400 行上限约束（超出截断并提示）
+  if (end - start + 1 > READ_MAX_LINES) {
+    end = Math.min(lines.length, start + READ_MAX_LINES - 1);
+    truncation.push(`单次上限 ${READ_MAX_LINES} 行，超出截断`);
+  }
   if (end - start + 1 > 200 && args.end_line === undefined) truncation.push("默认最多读取 200 行");
   if (end < lines.length) truncation.push(`文档共 ${lines.length} 行，本次只显示到第 ${end} 行`);
   // 字符上限：逐行累计
@@ -238,7 +248,8 @@ function callOutlineDoc(libraries, args) {
     const abs = path.join(lib.index.root, ...rel.split("/"));
     let text = "";
     try {
-      text = fs.readFileSync(abs, "utf8");
+      // 行号基准 = 抽取文本（编码探测与索引一致）
+      text = decodeTextBuffer(fs.readFileSync(abs)).text;
     } catch { /* 退回用索引文本 */ }
     const src = text || (fileEntry.chunks || []).map((c) => c.text).join("\n");
     src.split("\n").forEach((line, idx) => {
@@ -299,12 +310,15 @@ function callLibraryStats(libraries) {
     let chunks = 0;
     for (const rel of Object.keys(lib.index.files)) chunks += (lib.index.files[rel].chunks || []).length;
     const skipped = lib.index.skipped || {};
+    const gbkCount = skipped.gbk || 0;
+    delete skipped.gbk; // gbk 是"按 GBK 解码收录"计数，不属于跳过
     const skipParts = Object.entries(skipped).filter(([, v]) => v > 0).map(([k, v]) => `${k} ${v}`);
     rows.push(
       `「${lib.name}」 ${lib.entry.path}\n` +
       `  文件 ${Object.keys(lib.index.files).length} · chunk ${chunks} · 索引 ${lib.indexSize} 字节\n` +
       `  构建时间 ${lib.index.builtAt}\n` +
-      `  跳过 ${skipParts.length ? skipParts.join("，") : "无"}`
+      `  跳过 ${skipParts.length ? skipParts.join("，") : "无"}` +
+      (gbkCount ? `\n  GBK 解码收录 ${gbkCount} 个文件（UTF-8 校验失败后按 GBK 兜底解码）` : "")
     );
   }
   return toolResult(rows.join("\n"));
@@ -408,6 +422,21 @@ export function startHttpServer(options = {}) {
   const port = Number(options.port) || 4318;
   const home = options.home || docdexHome();
   const server = http.createServer((req, res) => {
+    // Origin 校验（MCP 规范 MUST 项，防 DNS rebinding）：无 Origin 放行；
+    // 有 Origin 时仅允许 localhost / 127.0.0.1 来源，其余 403
+    const origin = req.headers.origin;
+    if (origin) {
+      let allowed = false;
+      try {
+        const host = new URL(origin).hostname;
+        allowed = host === "localhost" || host === "127.0.0.1";
+      } catch { /* 非法 Origin 一律拒绝 */ }
+      if (!allowed) {
+        res.writeHead(403, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Origin 不被允许：仅允许 localhost / 127.0.0.1 来源" }));
+        return;
+      }
+    }
     if (req.method === "GET" && req.url === "/health") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true }));

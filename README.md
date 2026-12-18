@@ -53,18 +53,18 @@ DOCDEX_HOME=D:\docdex-data docdex add D:\我的文档
 
 ## 隐私默认跳过
 
-索引时默认跳过（按文件名匹配，不区分大小写）：
+索引时默认跳过（按文件名匹配，不区分大小写，词边界匹配避免误伤）：
 
-`.env` `.env.*` `*.pem` `*.key` `*.pem` `*.p12` `*.pfx` `id_rsa*` `id_ed25519*` `credentials*` `secrets*`
+`.env` `.env.*` `*.pem` `*.key` `*.p12` `*.pfx`，以及文件名含 `secret` / `token` / `password` / `credential` / `apikey` / `api-key` / `access-key` / `private-key` / `id_rsa` / `id_ed25519` 等常见凭据文件名（如 `secret.md`、`token.md`、`aws-credentials.md`）
 
-以及：>2MB 的文件、含 NUL 字节的二进制文件、无法解析的 docx、所有以 `.` 开头的隐藏目录/文件、符号链接、`node_modules` / `.git` / `dist` / `build` 等目录。单个文件解析失败只记入 skipped 统计，不中断整体索引。
+以及：>2MB 的文件、含 NUL 字节的二进制文件、无法解析的 docx、所有以 `.` 开头的隐藏目录/文件、符号链接、`node_modules` / `.git` / `dist` / `build` 等目录。单个文件解析失败只记入 skipped 统计，不中断整体索引。**确需索引凭据文件时**：`DOCDEX_INCLUDE_SENSITIVE=1 docdex index`（仅本次生效）。
 
 ## 6 个 MCP 工具
 
 | 工具 | 参数 | 返回 |
 | --- | --- | --- |
 | `search_docs` | `query`（必填）、`library?`、`limit?`（默认 8，最大 20）、`path_prefix?` | 文本列表：`序号. [library] path · 标题 · L起-L止 · 分数` + `> snippet` |
-| `read_doc` | `path`（必填）、`library?`、`start_line?`、`end_line?` | 行号文本 `12\| 原文`；默认 200 行，上限 400 行 / 24000 字符 |
+| `read_doc` | `path`（必填）、`library?`、`start_line?`、`end_line?` | 行号文本 `12\| 原文`（行号基准 = 抽取文本，与 search_docs 一致）；默认 200 行，上限 400 行 / 24000 字符 |
 | `outline_doc` | `path`（必填）、`library?` | Markdown 标题树（含行号）或段落大纲 |
 | `list_docs` | `library?`、`path_prefix?`、`limit?`（默认 50，最大 200） | 已索引文件列表 |
 | `library_stats` | 无 | 各库路径、文件数、chunk 数、索引大小、builtAt、skipped |
@@ -95,7 +95,9 @@ read_doc(path="guide.md", start_line=10, end_line=30)
 ## 已知限制
 
 - 不支持 PDF、图片、Office 旧格式（.doc/.xls）；仅 md / markdown / txt / html / htm / docx。
-- 无向量检索（BM25 关键词级），无 embedding；中文按二元组分词，适合精确词命中而非语义召回。
+- 无向量检索（BM25 关键词级），无 embedding；中文按二元组分词（单字查询按正文子串兜底召回），适合精确词命中而非语义召回。
+- 非 UTF-8 文档（常见为 Windows 中文环境的 GBK）按「UTF-8 校验失败 → GBK 兜底」解码收录；既非 UTF-8 也非 GBK 的文件记入 skipped。
+- HTTP 模式校验 Origin 头（仅放行 localhost / 127.0.0.1 来源，防 DNS rebinding）。
 - 无 watch 模式：文件变化需手动 `docdex index`（增量很快，未变的文件跳过）。
 - HTTP 模式为无状态 Streamable JSON 响应（不做 SSE 流式与会话管理）。
 

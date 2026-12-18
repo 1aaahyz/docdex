@@ -23,6 +23,42 @@ function makeLib(home) {
   return lib;
 }
 
+// ---- 测试内现造最小 docx（stored 条目） ----
+function minimalDocx(paragraphXml) {
+  const nameBuf = Buffer.from("word/document.xml", "utf8");
+  const data = Buffer.from(
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+    `<w:body>${paragraphXml}</w:body></w:document>`,
+    "utf8"
+  );
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(0x0800, 6);
+  local.writeUInt16LE(0, 8); // stored
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(nameBuf.length, 26);
+  const cd = Buffer.alloc(46);
+  cd.writeUInt32LE(0x02014b50, 0);
+  cd.writeUInt16LE(20, 4);
+  cd.writeUInt16LE(20, 6);
+  cd.writeUInt16LE(0x0800, 8);
+  cd.writeUInt16LE(0, 10); // stored
+  cd.writeUInt32LE(data.length, 20);
+  cd.writeUInt32LE(data.length, 24);
+  cd.writeUInt16LE(nameBuf.length, 28);
+  cd.writeUInt32LE(0, 42); // local header offset（首条目从文件开头）
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(cd.length + nameBuf.length, 12);
+  eocd.writeUInt32LE(local.length + nameBuf.length + data.length, 16);
+  return Buffer.concat([local, nameBuf, data, cd, nameBuf, eocd]);
+}
+
 class StdioClient {
   constructor(home) {
     this.proc = spawn(process.execPath, [BIN, "mcp"], { env: { ...process.env, DOCDEX_HOME: home } });
@@ -193,10 +229,89 @@ test("stdio：read_doc 不存在返回 isError；list_docs / outline_doc / libra
   client.close();
 });
 
-function httpReq(port, method, path, body) {
+test("read_doc：docx / html 按抽取文本计行（与 search_docs 行号口径一致）", async (t) => {
+  const home = tmpHome(t);
+  const lib = fs.mkdtempSync(path.join(os.tmpdir(), "docdex-mcplib-ext-"));
+  fs.writeFileSync(path.join(lib, "doc.docx"), minimalDocx(
+    "<w:p><w:r><w:t>BM25 检索算法简介</w:t></w:r></w:p>" +
+    "<w:p><w:r><w:t>第二段内容</w:t></w:r></w:p>"
+  ));
+  fs.writeFileSync(path.join(lib, "page.html"), "<html><head><title>页面</title></head><body><p>BM25 检索在网页中的段落一。</p></body></html>");
+  fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({
+    version: 1,
+    libraries: { demo: { name: "demo", path: lib, addedAt: new Date().toISOString() } },
+  }));
+  await new Promise((resolve) => {
+    const p = spawn(process.execPath, [BIN, "index", "demo"], { env: { ...process.env, DOCDEX_HOME: home } });
+    p.stderr.on("data", (d) => process.stderr.write(`[index demo] ${d}`));
+    p.on("close", resolve);
+  });
+
+  const client = new StdioClient(home);
+  // search 命中 doc.docx L1-L2 → read_doc 同口径读到段落文本（而非 zip 二进制）
+  const search = await request(client, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search_docs", arguments: { query: "BM25" } } });
+  assert.ok(search.result.content[0].text.includes("doc.docx"), `docx 应被检索命中，实际响应：${search.result.content[0].text.slice(0, 200)}`);
+  const readDocx = await request(client, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "read_doc", arguments: { path: "doc.docx" } } });
+  const docxText = readDocx.result.content[0].text;
+  assert.ok(docxText.includes("1| BM25 检索算法简介"), "docx read_doc 应返回抽取文本而非二进制");
+  assert.ok(!docxText.includes("PK"), "docx read_doc 不应出现 zip 魔数");
+
+  const readHtml = await request(client, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "read_doc", arguments: { path: "page.html" } } });
+  const htmlText = readHtml.result.content[0].text;
+  assert.ok(htmlText.startsWith("1| "), "html read_doc 首行应带行号");
+  assert.ok(htmlText.includes("BM25 检索在网页中的段落一。"), "html read_doc 应返回抽取文本");
+  assert.ok(!htmlText.includes("<html"), "html read_doc 不应返回源码");
+
+  client.close();
+});
+
+test("read_doc：显式 end_line 超出单次 400 行上限时截断并提示", async (t) => {
+  const home = tmpHome(t);
+  const lib = fs.mkdtempSync(path.join(os.tmpdir(), "docdex-mcplib-long-"));
+  const lines = Array.from({ length: 500 }, (_, i) => `第${i + 1}行内容`).join("\n");
+  fs.writeFileSync(path.join(lib, "long.md"), lines + "\n");
+  fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({
+    version: 1,
+    libraries: { demo: { name: "demo", path: lib, addedAt: new Date().toISOString() } },
+  }));
+  await new Promise((resolve) => {
+    const p = spawn(process.execPath, [BIN, "index", "demo"], { env: { ...process.env, DOCDEX_HOME: home } });
+    p.on("close", resolve);
+  });
+
+  const client = new StdioClient(home);
+  const read = await request(client, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_doc", arguments: { path: "long.md", start_line: 1, end_line: 1000 } } });
+  const text = read.result.content[0].text;
+  assert.ok(text.includes("400| 第400行内容"), "应截断在第 400 行");
+  assert.ok(!text.includes("401| "), "不应输出第 401 行");
+  assert.ok(text.includes("单次上限 400 行"), "应提示上限");
+  client.close();
+});
+
+test("read_doc：Windows 下路径大小写不敏感（其他平台保持严格）", async (t) => {
+  if (process.platform !== "win32") return; // 大小写敏感平台行为不变
+  const home = tmpHome(t);
+  const lib = makeLib(home);
+  fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({
+    version: 1,
+    libraries: { demo: { name: "demo", path: lib, addedAt: new Date().toISOString() } },
+  }));
+  await new Promise((resolve) => {
+    const p = spawn(process.execPath, [BIN, "index", "demo"], { env: { ...process.env, DOCDEX_HOME: home } });
+    p.on("close", resolve);
+  });
+
+  const client = new StdioClient(home);
+  const read = await request(client, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_doc", arguments: { path: "指南.MD" } } });
+  assert.ok(!read.result.isError, "Windows 下 指南.MD 应命中 指南.md");
+  assert.ok(read.result.content[0].text.includes("1| # 使用指南"));
+  client.close();
+});
+
+function httpReq(port, method, path, body, headers = {}) {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : null;
-    const req = http.request({ host: "127.0.0.1", port, method, path, headers: data ? { "content-type": "application/json", "content-length": Buffer.byteLength(data) } : {} }, (res) => {
+    const req = http.request({ host: "127.0.0.1", port, method, path, headers: { ...(data ? { "content-type": "application/json", "content-length": Buffer.byteLength(data) } : {}), ...headers } }, (res) => {
       let buf = "";
       res.on("data", (d) => (buf += d));
       res.on("end", () => resolve({ status: res.statusCode, body: buf, headers: res.headers }));
@@ -269,6 +384,52 @@ test("HTTP：POST /mcp、GET /health、非 POST 405", async (t) => {
     assert.equal(notPost.status, 405);
     const put = await httpReq(port, "PUT", "/mcp", {});
     assert.equal(put.status, 405);
+  } finally {
+    proc.kill();
+  }
+});
+
+test("HTTP：Origin 校验（无 Origin 放行；localhost / 127.0.0.1 放行；其余 403）", async (t) => {
+  const home = tmpHome(t);
+  const lib = makeLib(home);
+  fs.writeFileSync(path.join(home, "config.json"), JSON.stringify({
+    version: 1,
+    libraries: { demo: { name: "demo", path: lib, addedAt: new Date().toISOString() } },
+  }));
+  await new Promise((resolve) => {
+    const p = spawn(process.execPath, [BIN, "index", "demo"], { env: { ...process.env, DOCDEX_HOME: home } });
+    p.on("close", resolve);
+  });
+
+  const proc = spawn(process.execPath, [BIN, "mcp", "--http", "--port", "0"], { env: { ...process.env, DOCDEX_HOME: home } });
+  let port = null;
+  const stdoutBuf = { s: "" };
+  proc.stdout.setEncoding("utf8");
+  proc.stdout.on("data", (d) => {
+    stdoutBuf.s += d;
+    const m = /http:\/\/127\.0\.0\.1:(\d+)\/mcp/.exec(stdoutBuf.s);
+    if (m && port === null) port = Number(m[1]);
+  });
+  await new Promise((resolve) => proc.on("spawn", resolve));
+  const deadline = Date.now() + 10000;
+  while (port === null && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(port !== null, "应打印实际监听端口");
+
+  try {
+    const noOrigin = await httpReq(port, "POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "ping" });
+    assert.equal(noOrigin.status, 200, "无 Origin 应放行");
+
+    const okOrigin = await httpReq(port, "POST", "/mcp", { jsonrpc: "2.0", id: 2, method: "ping" }, { origin: "http://localhost:3000" });
+    assert.equal(okOrigin.status, 200, "localhost Origin 应放行");
+
+    const okOrigin2 = await httpReq(port, "POST", "/mcp", { jsonrpc: "2.0", id: 3, method: "ping" }, { origin: "http://127.0.0.1:9999" });
+    assert.equal(okOrigin2.status, 200, "127.0.0.1 Origin 应放行");
+
+    const evil = await httpReq(port, "POST", "/mcp", { jsonrpc: "2.0", id: 4, method: "ping" }, { origin: "http://evil.example.com" });
+    assert.equal(evil.status, 403, "非白名单 Origin 应 403");
+
+    const localhostSpoof = await httpReq(port, "POST", "/mcp", { jsonrpc: "2.0", id: 5, method: "ping" }, { origin: "http://localhost.evil.example.com" });
+    assert.equal(localhostSpoof.status, 403, "localhost 子域伪造应 403");
   } finally {
     proc.kill();
   }
